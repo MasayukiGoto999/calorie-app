@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>食事カロリー</title>
+<meta name="theme-color" content="#1f7a4d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="食事カロリー">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="title">記録する</h1>
+</header>
+
+<main>
+  <!-- 記録する -->
+  <section id="view-add" class="view active">
+    <div id="step-pick">
+      <p class="lead">食事の写真を選ぶと、AIが料理とカロリーを推定します。</p>
+      <label class="btn big primary">
+        📷 写真を撮る
+        <input id="in-camera" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <label class="btn big">
+        🖼️ アルバムから選ぶ
+        <input id="in-album" type="file" accept="image/*" hidden>
+      </label>
+      <button id="btn-manual" class="btn link">写真なしで手入力する</button>
+    </div>
+
+    <div id="step-edit" hidden>
+      <img id="preview" alt="">
+      <div id="analyzing" class="notice" hidden><span class="spinner"></span> 推定中…（数秒〜20秒）</div>
+      <div id="analyze-error" class="notice error" hidden></div>
+
+      <div class="row">
+        <label>日付<input id="f-date" type="date"></label>
+        <label>時刻<input id="f-time" type="time"></label>
+      </div>
+      <div class="seg" id="f-meal">
+        <button data-v="朝食">朝食</button><button data-v="昼食">昼食</button><button data-v="夕食">夕食</button><button data-v="間食">間食</button>
+      </div>
+
+      <div id="items"></div>
+      <button id="btn-add-item" class="btn small">＋ 品目を追加</button>
+      <p id="ai-note" class="muted"></p>
+
+      <div class="total">合計 <strong id="f-total">0</strong> kcal</div>
+
+      <div class="actions">
+        <button id="btn-cancel" class="btn">やめる</button>
+        <button id="btn-retry" class="btn" hidden>再推定</button>
+        <button id="btn-save" class="btn primary">記録する</button>
+      </div>
+      <button id="btn-delete" class="btn danger full" hidden>この記録を削除</button>
+    </div>
+  </section>
+
+  <!-- 一覧 -->
+  <section id="view-list" class="view">
+    <div class="daynav">
+      <button id="day-prev" class="btn small">◀</button>
+      <input id="day-pick" type="date">
+      <button id="day-next" class="btn small">▶</button>
+    </div>
+    <div class="daytotal"><span id="day-label"></span><span><strong id="day-total">0</strong> kcal</span></div>
+    <ul id="day-list" class="meals"></ul>
+    <p id="day-empty" class="muted center" hidden>この日の記録はありません</p>
+    <h2 class="sub">最近7日間</h2>
+    <ul id="week-list" class="week"></ul>
+  </section>
+
+  <!-- 設定 -->
+  <section id="view-settings" class="view">
+    <h2 class="sub">Gemini APIキー</h2>
+    <p class="muted">Google AI Studio で無料で取得できます。キーはこのiPhoneの中だけに保存されます。</p>
+    <input id="s-key" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="check"><input id="s-show" type="checkbox"> キーを表示</label>
+
+    <h2 class="sub">使うモデル</h2>
+    <div class="row">
+      <select id="s-model"></select>
+      <button id="s-fetch-models" class="btn small">一覧取得</button>
+    </div>
+    <p class="muted">通常はそのままでOK。エラーが出たら「一覧取得」で別のモデルを選んでください。</p>
+
+    <button id="s-save" class="btn primary full">保存</button>
+    <button id="s-test" class="btn full">接続テスト</button>
+    <p id="s-msg" class="muted"></p>
+
+    <h2 class="sub">バックアップ</h2>
+    <p class="muted">記録はこのiPhoneの中だけにあります。機種変更の前などに書き出してください。</p>
+    <div class="row">
+      <button id="s-export" class="btn">書き出し</button>
+      <label class="btn">読み込み<input id="s-import" type="file" accept="application/json,.json" hidden></label>
+    </div>
+    <p class="muted small">版 <span id="ver"></span></p>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-view="add" class="active"><span>📷</span>記録</button>
+  <button data-view="list"><span>📅</span>一覧</button>
+  <button data-view="settings"><span>⚙️</span>設定</button>
+</nav>
+
+<template id="tpl-item">
+  <div class="item">
+    <input class="i-name" placeholder="料理名">
+    <input class="i-amount" placeholder="量（例：1杯）">
+    <input class="i-kcal" type="number" inputmode="numeric" placeholder="kcal">
+    <button class="i-del" aria-label="削除">✕</button>
+  </div>
+</template>
+
+<script src="app.js"></script>
+</body>
+</html>
