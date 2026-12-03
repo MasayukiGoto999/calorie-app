@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -109,37 +109,83 @@ const SCHEMA = {
   required: ['items'],
 };
 
+class ApiError extends Error {
+  constructor(kind, message, status) { super(message); this.kind = kind; this.status = status; }
+}
+// kind: key（キー不正）/ busy（混雑・一時障害）/ quota（回数上限）/ model（モデルが使えない）/ net（通信）/ other
+function classify(status, msg) {
+  if (status === 400 && /API key/i.test(msg)) return new ApiError('key', 'APIキーが正しくありません。設定画面でキーを確認してください。', status);
+  if (status === 401 || status === 403) return new ApiError('key', 'APIキーが使えません（権限がないか無効です）。設定画面でキーを確認してください。', status);
+  if (status === 429) return new ApiError('quota', '無料枠の回数上限に達しました。', status);
+  if (status === 503 || status === 500 || status === 502 || status === 504 || /high demand|overloaded|unavailable/i.test(msg))
+    return new ApiError('busy', 'Geminiが混雑しています。', status);
+  if (status === 404 || /not found|not supported/i.test(msg)) return new ApiError('model', 'このモデルは使えません。', status);
+  return new ApiError('other', `エラーが発生しました（${status}）：${msg}`, status);
+}
+
 async function gemini(path, body) {
   const key = settings.key;
-  if (!key) throw new Error('設定画面でGemini APIキーを入力してください');
-  const r = await fetch(`${API_BASE}/${path}`, {
-    method: body ? 'POST' : 'GET',
-    headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    const msg = j.error?.message || `HTTP ${r.status}`;
-    if (r.status === 429) throw new Error('無料枠の回数上限に達しました。しばらく待つか、設定で別のモデルを選んでください。\n' + msg);
-    if (r.status === 400 && /API key/i.test(msg)) throw new Error('APIキーが正しくありません。設定画面で確認してください。');
-    if (r.status === 404) throw new Error(`モデル「${settings.model}」が使えません。設定画面の「一覧取得」で別のモデルを選んでください。`);
-    throw new Error(msg);
+  if (!key) throw new ApiError('key', '設定画面でGemini APIキーを入力してください。');
+  let r;
+  try {
+    r = await fetch(`${API_BASE}/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError('net', '通信できませんでした。電波の良い所でもう一度お試しください。');
   }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw classify(r.status, j.error?.message || '');
   return j;
 }
 
-async function analyzePhoto(dataUrl) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+
+// 混雑時は同じモデルで2回まで再試行し、だめなら別のflash系モデルに切り替える
+async function generate(body, onStatus = () => {}) {
+  const models = Array.from(new Set([settings.model, ...FALLBACK_MODELS]));
+  let last;
+  for (const [mi, model] of models.entries()) {
+    if (mi > 0) onStatus(`混雑のため別のモデル（${model}）で試しています…`);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const j = await gemini(`models/${model}:generateContent`, body);
+        return { j, model };
+      } catch (e) {
+        last = e;
+        if (e.kind === 'key' || e.kind === 'net' || e.kind === 'other') throw e;
+        if (e.kind !== 'busy' || attempt === 2) break; // quota / model はすぐ次のモデルへ
+        onStatus(`Geminiが混雑中のため再試行しています…（${attempt + 1}/2）`);
+        await sleep(2000 * (attempt + 1));
+      }
+    }
+  }
+  const msg = {
+    busy: 'Geminiが混雑していて推定できませんでした。数分おいてもう一度お試しください。',
+    quota: '無料枠の回数上限に達しました。しばらく（目安は翌日）待ってからお試しください。',
+    model: 'モデルが使えませんでした。設定画面の「一覧取得」で名前に flash を含むモデルを選んでください。',
+  }[last?.kind];
+  throw new ApiError(last?.kind || 'other', msg || last?.message || '推定できませんでした。');
+}
+
+async function analyzePhoto(dataUrl, onStatus) {
   const b64 = dataUrl.split(',')[1];
-  const j = await gemini(`models/${settings.model}:generateContent`, {
+  const { j, model } = await generate({
     contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2 },
-  });
+  }, onStatus);
   const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-  if (!text) throw new Error('推定結果が空でした。もう一度お試しください。');
-  const data = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim());
+  if (!text) throw new Error('推定結果が空でした。「再推定」を押してください。');
+  let data;
+  try { data = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim()); }
+  catch { throw new Error('推定結果を読み取れませんでした。「再推定」を押してください。'); }
   return {
     items: (data.items || []).map((i) => ({ name: String(i.name || ''), amount: String(i.amount || ''), kcal: Math.round(Number(i.kcal) || 0) })),
     note: data.note || '',
+    model,
   };
 }
 
@@ -212,14 +258,16 @@ function openEditor({ id = null, date, time, meal, items = [], thumb = '', note 
 async function runAnalyze() {
   if (!editing?.photo) return;
   const myId = editing.id;
+  $('#analyzing-text').textContent = '推定中…（数秒〜20秒）';
   $('#analyzing').hidden = false;
   $('#analyze-error').hidden = true;
   $('#btn-save').disabled = true; $('#btn-retry').disabled = true;
   try {
-    const r = await analyzePhoto(editing.photo);
+    const r = await analyzePhoto(editing.photo, (t) => { if (editing?.id === myId) $('#analyzing-text').textContent = t; });
     if (editing?.id !== myId) return;
     setItems(r.items.length ? r.items : [{ name: '', amount: '', kcal: '' }]);
-    $('#ai-note').textContent = r.note ? 'AIメモ：' + r.note : '';
+    const fb = r.model !== settings.model ? `（混雑のため ${r.model} で推定）` : '';
+    $('#ai-note').textContent = (r.note ? 'AIメモ：' + r.note : '') + fb;
   } catch (e) {
     if (editing?.id !== myId) return;
     $('#analyze-error').textContent = e.message + '\n（手入力で記録することもできます）';
@@ -379,9 +427,11 @@ async function init() {
     saveSettings();
     $('#s-msg').textContent = 'テスト中…';
     try {
-      const j = await gemini(`models/${settings.model}:generateContent`, { contents: [{ parts: [{ text: '「OK」とだけ返してください' }] }] });
+      const { j, model } = await generate({ contents: [{ parts: [{ text: '「OK」とだけ返してください' }] }] }, (t) => { $('#s-msg').textContent = t; });
       const t = j.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      $('#s-msg').textContent = `接続OK（${settings.model}）：${t.trim().slice(0, 20)}`;
+      $('#s-msg').textContent = model === settings.model
+        ? `接続OK（${model}）：${t.trim().slice(0, 20)}`
+        : `接続OK。ただし ${settings.model} は混雑中のため ${model} で応答しました。推定時も自動で切り替わります。`;
     } catch (e) { $('#s-msg').textContent = e.message; }
   });
   $('#s-export').addEventListener('click', async () => {

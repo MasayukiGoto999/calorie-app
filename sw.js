@@ -1,5 +1,5 @@
 // 画面ファイルだけをキャッシュ（Gemini通信はキャッシュしない）
-const CACHE = 'calorie-app-v1.0.0';
+const CACHE = 'calorie-app-v1.1.0';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
